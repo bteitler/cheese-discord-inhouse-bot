@@ -153,22 +153,20 @@ def print_player_details(rows: list[dict[str, str]]) -> None:
         print("  ".join(row[key].ljust(widths[key]) for _header, key in columns))
 
 
-def print_balanced_teams(rows: list[dict[str, str]]) -> None:
-    """Build and print a balanced split when all eight players are mapped."""
+def build_balanced_teams(
+    rows: list[dict[str, str]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Build the most balanced 4v4 split for eight fully mapped players."""
     if len(rows) != 8:
-        print(f"\nNot creating teams: expected 8 players, received {len(rows)}.")
-        return
+        raise ValueError(f"Expected 8 players, received {len(rows)}.")
 
     if any(row["discord_id"] == "unknown" or row["player_id"] == "unknown" for row in rows):
-        print("\nNot creating teams: every player needs a Discord and player ID mapping.")
-        return
+        raise ValueError("Every player needs a Discord and player ID mapping.")
 
     if len({row["discord_id"] for row in rows}) != 8:
-        print("\nNot creating teams: the player list did not resolve to 8 unique Discord IDs.")
-        return
+        raise ValueError("The player list did not resolve to 8 unique Discord IDs.")
     if len({row["player_id"] for row in rows}) != 8:
-        print("\nNot creating teams: the Discord IDs did not map to 8 unique player IDs.")
-        return
+        raise ValueError("The Discord IDs did not map to 8 unique player IDs.")
 
     players: list[dict[str, object]] = []
     for row in rows:
@@ -179,7 +177,17 @@ def print_balanced_teams(rows: list[dict[str, str]]) -> None:
             "elo_defaulted": elo_defaulted,
         })
 
-    team_one, team_two = best_team_split(players)
+    return best_team_split(players)
+
+
+def print_balanced_teams(rows: list[dict[str, str]]) -> None:
+    """Build and print a balanced split when all eight players are mapped."""
+    try:
+        team_one, team_two = build_balanced_teams(rows)
+    except ValueError as error:
+        print(f"\nNot creating teams: {error}")
+        return
+
     print("\nMost balanced teams by ELO")
     for label, team in (("TEAM 1", team_one), ("TEAM 2", team_two)):
         total_elo = sum(float(player["elo"]) for player in team)
@@ -200,7 +208,7 @@ def print_balanced_teams(rows: list[dict[str, str]]) -> None:
                 f"  {str(player['discord_display_name']):<{name_width}}  "
                 f"{elo_text:<8}"
             )
-    if any(bool(player["elo_defaulted"]) for player in players):
+    if any(bool(player["elo_defaulted"]) for player in team_one + team_two):
         print(f"\n* No stored ELO was available; used the {INITIAL_ELO:.0f} starting rating.")
 
 

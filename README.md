@@ -28,6 +28,8 @@ The bot replies to `!hello` only in the `hampalyzer-dev` and `cheesebot-dev` cha
 
 In channels listed by `ADMIN_CHANNEL_NAMES`, `!setplayerid` maps an inhouse Discord member to a Hampalyzer player ID. Either argument order is accepted, for example `!setplayerid wheaties p35234`, `!setplayerid p35234 wheaties`, or `!setplayerid 384846124306923531 110417705`. Names must exactly match a member's display name or username; mentions and numeric Discord user IDs are resolved directly. A bare 3–16 digit player number is stored with a `p` prefix, and Steam IDs are stored as `p` plus their final numeric component. Existing mappings are replaced, and the bot prints the action summary to its console.
 
+In the same admin channels, `!balanceteams` takes eight names separated by commas or spaces, for example `!balanceteams nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, wheaties`. It sends the two final team rosters on one line without ELO values. Use `!balanceteamsdetailed` for the player mappings, ELO ratings, and parsedlog links. Quote any names that contain spaces. Both commands require unique exact Discord name matches and mapped player IDs. Errors are logged to the bot console.
+
 ### VS Code
 
 Select the repository's `.venv` interpreter in VS Code. The checked-in `.vscode/launch.json` provides configurations for the bot, the sample player ID lookup, and the player ranking report. Choose one from **Run and Debug** and press F5.

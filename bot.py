@@ -5,9 +5,11 @@ import os
 import re
 import shlex
 import sqlite3
+import traceback
 from pathlib import Path
 
 import discord
+import createTeamsTest as teams_test
 from dotenv import load_dotenv
 from tfc_player_rankings.paths import DEFAULT_DATABASE
 from tfc_player_rankings.player_ranker import main as run_player_ranker
@@ -189,6 +191,179 @@ async def handle_setplayerid(message: discord.Message, arguments: str) -> None:
     )
 
 
+def parse_balance_team_names(arguments: str) -> list[str]:
+    """Parse eight names separated by commas, whitespace, or both."""
+    try:
+        names = shlex.split(arguments.replace(",", " "))
+    except ValueError as error:
+        raise ValueError(f"Could not parse player names: {error}") from error
+    if len(names) != 8:
+        raise ValueError(f"Expected 8 player names, received {len(names)}.")
+    return names
+
+
+def create_balanced_teams_messages(
+    rows: list[dict[str, str]],
+    teams: tuple[list[dict[str, object]], list[dict[str, object]]],
+) -> list[str]:
+    """Format detailed team results as regular Discord messages."""
+    header_blocks = ["**Balanced Inhouse Teams**"]
+    for label, team in zip(("Team 1", "Team 2"), teams):
+        total_elo = sum(float(player["elo"]) for player in team)
+        ordered_team = sorted(
+            team,
+            key=lambda player: (
+                -float(player["elo"]),
+                str(player["discord_display_name"]).casefold(),
+            ),
+        )
+        lines = [f"**{label} - total ELO: {total_elo:.0f}**"]
+        lines.extend(
+            f"- {player['discord_display_name']} - {float(player['elo']):.0f} ELO"
+            f"{'*' if player['elo_defaulted'] else ''}"
+            for player in ordered_team
+        )
+        header_blocks.append("\n".join(lines))
+    if any(bool(player["elo_defaulted"]) for team in teams for player in team):
+        header_blocks.append(f"* Missing stored ELO; using {teams_test.INITIAL_ELO:.0f}.")
+
+    detail_lines = ["**Player details**"]
+    for row in rows:
+        elo = row["elo"]
+        elo_text = (
+            f"{teams_test.INITIAL_ELO:.0f} (default)"
+            if elo == "unknown"
+            else elo
+        )
+        if row["latest_match"] == "unknown":
+            latest_match = "unknown"
+        else:
+            match_date, separator, match_url = row["latest_match"].partition(" | ")
+            latest_match = (
+                f"[{match_date}]({match_url})"
+                if separator
+                else row["latest_match"]
+            )
+        detail_lines.append(
+            f"- **{row['requested_name']}** - Discord: "
+            f"{row['discord_display_name']} (`{row['discord_id']}`); "
+            f"Player ID: `{row['player_id']}`; ELO: {elo_text}; "
+            f"Last game log: {latest_match}"
+        )
+
+    header = "\n\n".join(header_blocks)
+    detail_chunks: list[str] = []
+    current_detail = ""
+    for line in detail_lines:
+        candidate = f"{current_detail}\n{line}" if current_detail else line
+        if len(candidate) > 1800 and current_detail:
+            detail_chunks.append(current_detail)
+            current_detail = f"**Player details (continued)**\n{line}"
+        else:
+            current_detail = candidate
+    if current_detail:
+        detail_chunks.append(current_detail)
+
+    messages = [header]
+    for detail_chunk in detail_chunks:
+        if len(messages[-1]) + len(detail_chunk) + 2 <= 1900:
+            messages[-1] += f"\n\n{detail_chunk}"
+        else:
+            messages.append(detail_chunk)
+    return messages
+
+
+def create_balanced_teams_summary(
+    teams: tuple[list[dict[str, object]], list[dict[str, object]]],
+) -> str:
+    """Return one line of team names without showing ELO ratings."""
+    team_names = [
+        ", ".join(
+            sorted(
+                (str(player["discord_display_name"]) for player in team),
+                key=str.casefold,
+            )
+        )
+        for team in teams
+    ]
+    return f"**Team 1:** {team_names[0]} | **Team 2:** {team_names[1]}"
+
+
+async def handle_balanceteams(
+    message: discord.Message,
+    arguments: str,
+    *,
+    detailed: bool = False,
+) -> None:
+    try:
+        if message.guild is None or message.guild.id != INHOUSE_SERVER_ID:
+            raise ValueError("Command was used outside the inhouse server.")
+        player_names = parse_balance_team_names(arguments)
+        members = [member async for member in message.guild.fetch_members(limit=None)]
+        member_records = [
+            {
+                "discord_id": member.id,
+                "display_name": member.display_name,
+                "username": member.name,
+            }
+            for member in members
+            if not member.bot
+        ]
+        member_by_player = teams_test.match_recent_members(player_names, member_records)
+        unmatched_names = [
+            name for name in player_names if member_by_player.get(name) is None
+        ]
+        if unmatched_names:
+            names_text = ", ".join(f"`{name}`" for name in unmatched_names)
+            await message.channel.send(
+                f"I couldn't find a unique exact inhouse Discord name match for: "
+                f"{names_text}. Check the spelling or use the member's exact "
+                "display name or username."
+            )
+            print(
+                f"[!balanceteams] No unique exact Discord member match for: "
+                f"{', '.join(unmatched_names)}"
+            )
+            return
+
+        rows = await asyncio.to_thread(
+            teams_test.load_player_details,
+            player_names,
+            member_by_player,
+        )
+        unmapped_names = [
+            row["requested_name"] for row in rows if row["player_id"] == "unknown"
+        ]
+        if unmapped_names:
+            names_text = ", ".join(f"`{name}`" for name in unmapped_names)
+            await message.channel.send(
+                f"I found the Discord member(s), but no Hampalyzer player ID is "
+                f"assigned for: {names_text}. An admin can add the mapping with `!setplayerid`."
+            )
+            print(
+                f"[!balanceteams] Missing DISCORD_USERS player ID mapping for: "
+                f"{', '.join(unmapped_names)}"
+            )
+            return
+
+        team_split = teams_test.build_balanced_teams(rows)
+        if detailed:
+            messages = create_balanced_teams_messages(rows, team_split)
+        else:
+            messages = [create_balanced_teams_summary(team_split)]
+        for output_message in messages:
+            await message.channel.send(output_message)
+        requested_command = "!balanceteamsdetailed" if detailed else "!balanceteams"
+        print(
+            f"[{requested_command}] Created balanced teams for {', '.join(player_names)} "
+            f"at the request of {message.author} ({message.author.id}) "
+            f"in #{message.channel.name}."
+        )
+    except Exception as error:
+        requested_command = "!balanceteamsdetailed" if detailed else "!balanceteams"
+        print(f"[{requested_command}] Failed: {error}")
+        traceback.print_exc()
+
 def create_client() -> discord.Client:
     intents = discord.Intents.default()
     intents.message_content = True
@@ -227,6 +402,16 @@ def create_client() -> discord.Client:
             if message.channel.name not in ADMIN_CHANNEL_NAMES:
                 return
             await handle_setplayerid(message, arguments)
+            return
+
+        if command.casefold() in {"!balanceteams", "!balanceteamsdetailed"}:
+            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+                return
+            await handle_balanceteams(
+                message,
+                arguments,
+                detailed=command.casefold() == "!balanceteamsdetailed",
+            )
             return
 
         if message.content == "!hello":
