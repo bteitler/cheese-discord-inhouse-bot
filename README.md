@@ -26,6 +26,8 @@ The bot loads `DISCORD_TOKEN` from the environment or the local `.env` file. The
 
 The bot replies to `!hello` only in the `hampalyzer-dev` and `cheesebot-dev` channels. At startup, it prints each member's Discord username and ID from the inhouse server (`394930149306662914`) to the console, then runs the Elo player ranking report using the repository's `hampalyzer.sqlite3` database. These startup reports are printed to the console and are not sent to Discord.
 
+In channels listed by `ADMIN_CHANNEL_NAMES`, `!setplayerid` maps an inhouse Discord member to a Hampalyzer player ID. Either argument order is accepted, for example `!setplayerid wheaties p35234`, `!setplayerid p35234 wheaties`, or `!setplayerid 384846124306923531 110417705`. Names must exactly match a member's display name or username; mentions and numeric Discord user IDs are resolved directly. A bare 3–16 digit player number is stored with a `p` prefix, and Steam IDs are stored as `p` plus their final numeric component. Existing mappings are replaced, and the bot prints the action summary to its console.
+
 ### VS Code
 
 Select the repository's `.venv` interpreter in VS Code. The checked-in `.vscode/launch.json` provides configurations for the bot, the sample player ID lookup, and the player ranking report. Choose one from **Run and Debug** and press F5.
