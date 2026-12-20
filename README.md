@@ -5,7 +5,7 @@ A minimal Python bot that replies `World!` when someone sends `!hello`.
 ## Setup
 
 1. Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
-2. In the bot settings, enable **Message Content Intent**. The bot needs this privileged intent to read message text.
+2. In the bot settings, enable **Message Content Intent** and **Server Members Intent**. These privileged intents let the bot read message text and list server members at startup.
 3. Invite the bot to your server with permission to view channels and send messages.
 4. Install Python 3.10 or newer. Create and activate a virtual environment, then install the required package (`discord.py`, listed in `requirements.txt`):
 
@@ -25,6 +25,8 @@ A minimal Python bot that replies `World!` when someone sends `!hello`.
    ```
 
 The bot loads `DISCORD_TOKEN` from the environment or the local `.env` file. The token is a secret credential for your bot. Keep it private and never commit it to Git.
+
+The bot replies to `!hello` only in the `hampalyzer-dev` channel. At startup, it prints each member's Discord username and ID from the inhouse server (`394930149306662914`) to the console. It does not send the member list to Discord.
 
 ### VS Code
 
