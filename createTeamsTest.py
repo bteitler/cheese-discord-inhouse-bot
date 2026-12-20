@@ -62,6 +62,11 @@ def load_player_details(
     database_path: str | Path = DEFAULT_DATABASE,
 ) -> list[dict[str, str]]:
     """Read Discord assignments, ELO, and each player's latest parsedlog."""
+    player_id_by_name = load_player_assignments(
+        player_names,
+        member_by_player,
+        database_path,
+    )
     output: list[dict[str, str]] = []
     with sqlite3.connect(database_path) as connection:
         for player_name in player_names:
@@ -81,21 +86,11 @@ def load_player_details(
             discord_id = str(member["discord_id"])
             row["discord_display_name"] = str(member["display_name"])
             row["discord_id"] = discord_id
-
-            try:
-                assignment = connection.execute(
-                    "SELECT playerID FROM DISCORD_USERS WHERE discordUniqueID = ?",
-                    (discord_id,),
-                ).fetchone()
-            except sqlite3.OperationalError as error:
-                if "no such table: discord_users" not in str(error).casefold():
-                    raise
-                assignment = None
-            if assignment is None:
+            player_id = player_id_by_name.get(player_name)
+            if player_id is None:
                 output.append(row)
                 continue
 
-            player_id = str(assignment[0])
             row["player_id"] = player_id
             try:
                 elo = connection.execute(
@@ -132,6 +127,48 @@ def load_player_details(
 
             output.append(row)
     return output
+
+
+def load_player_assignments(
+    player_names: list[str],
+    member_by_player: dict[str, dict[str, object] | None],
+    database_path: str | Path = DEFAULT_DATABASE,
+) -> dict[str, str | None]:
+    """Load only Discord-to-player ID mappings without querying ELO data."""
+    discord_ids = {
+        str(member["discord_id"])
+        for member in member_by_player.values()
+        if member is not None
+    }
+    if not discord_ids:
+        return {player_name: None for player_name in player_names}
+
+    placeholders = ", ".join("?" for _ in discord_ids)
+    with sqlite3.connect(database_path) as connection:
+        try:
+            assignment_rows = connection.execute(
+                f"SELECT discordUniqueID, playerID FROM DISCORD_USERS "
+                f"WHERE discordUniqueID IN ({placeholders})",
+                tuple(discord_ids),
+            ).fetchall()
+        except sqlite3.OperationalError as error:
+            if "no such table: discord_users" not in str(error).casefold():
+                raise
+            assignment_rows = []
+
+    player_id_by_discord_id = {
+        str(discord_id): str(player_id)
+        for discord_id, player_id in assignment_rows
+    }
+    assignments: dict[str, str | None] = {}
+    for player_name in player_names:
+        member = member_by_player.get(player_name)
+        assignments[player_name] = (
+            player_id_by_discord_id.get(str(member["discord_id"]))
+            if member is not None
+            else None
+        )
+    return assignments
 
 
 def print_player_details(rows: list[dict[str, str]]) -> None:

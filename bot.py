@@ -13,6 +13,7 @@ import createTeamsTest as teams_test
 from dotenv import load_dotenv
 from tfc_player_rankings.paths import DEFAULT_DATABASE
 from tfc_player_rankings.player_ranker import main as run_player_ranker
+from tfc_player_rankings.refresh import refresh_latest_rankings
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
@@ -326,13 +327,13 @@ async def handle_balanceteams(
             )
             return
 
-        rows = await asyncio.to_thread(
-            teams_test.load_player_details,
+        player_id_by_name = await asyncio.to_thread(
+            teams_test.load_player_assignments,
             player_names,
             member_by_player,
         )
         unmapped_names = [
-            row["requested_name"] for row in rows if row["player_id"] == "unknown"
+            name for name in player_names if player_id_by_name.get(name) is None
         ]
         if unmapped_names:
             names_text = ", ".join(f"`{name}`" for name in unmapped_names)
@@ -345,7 +346,24 @@ async def handle_balanceteams(
                 f"{', '.join(unmapped_names)}"
             )
             return
+        if len(set(player_id_by_name.values())) != 8:
+            raise ValueError("The names must map to 8 unique Hampalyzer player IDs.")
 
+        print(
+            f"[!balanceteams] Refreshing Hampalyzer data before ranking "
+            f"the requested players: {', '.join(player_names)}"
+        )
+        await asyncio.to_thread(
+            refresh_latest_rankings,
+            DEFAULT_DATABASE,
+            750,
+        )
+
+        rows = await asyncio.to_thread(
+            teams_test.load_player_details,
+            player_names,
+            member_by_player,
+        )
         team_split = teams_test.build_balanced_teams(rows)
         if detailed:
             messages = create_balanced_teams_messages(rows, team_split)

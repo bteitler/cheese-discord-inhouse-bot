@@ -284,7 +284,7 @@ def save_game(
         )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     arg_parser = argparse.ArgumentParser(description=__doc__)
     arg_parser.add_argument(
         "--db",
@@ -299,7 +299,7 @@ def main() -> int:
             "pages whose Inhouse games are all already in the database"
         ),
     )
-    args = arg_parser.parse_args()
+    args = arg_parser.parse_args(argv)
 
     processed = 0
     failed = 0
