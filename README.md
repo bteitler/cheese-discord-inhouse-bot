@@ -45,7 +45,7 @@ To go through every inhouse server member interactively, run `python assignInhou
 python assignInhousePlayerIDs.py --redo-assignment
 ```
 
-Run `python createTeamsTest.py` to inspect the hardcoded eight-player group. It dumps up to the latest 50 messages from the last six hours in `#tfc-pickup-na`, then uses their human authors to match recent Discord display names. It prints each matched user's Discord ID, Hampalyzer player ID, stored ELO, and latest parsedlog link. Names without a confident recent Discord match show `unknown`.
+Run `python createTeamsTest.py` to inspect the hardcoded eight-player group. It dumps recent messages from `#tfc-pickup-na`, then matches player names exactly (case-insensitive, with surrounding and repeated whitespace normalized) against Discord display names and usernames. For names not found in recent messages, it checks all inhouse members. It prints each matched user's Discord ID, Hampalyzer player ID, stored ELO, and latest parsedlog link. When all eight players have unique Discord and player ID mappings, it also prints the most balanced 4v4 split by ELO, ordered from highest to lowest ELO. Names without an exact match show `unknown`.
 
 For the bot, create a `.env` file in the repository root with this line. The bot loads it automatically:
 

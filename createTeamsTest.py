@@ -13,16 +13,21 @@ from urllib.parse import quote
 import discord
 from dotenv import load_dotenv
 from tfc_player_rankings.paths import DEFAULT_DATABASE
-from tfc_player_rankings.player_ranker import HAMPALYZER_ROOT
-from tfc_player_rankings.team_builder import match_quality
+from tfc_player_rankings.player_ranker import HAMPALYZER_ROOT, INITIAL_ELO
+from tfc_player_rankings.team_builder import best_team_split
 
 
 INHOUSE_SERVER_ID = 394930149306662914
-PICKUP_CHANNEL_NAME = "hampalyzer-dev"
-PLAYER_NAMES = "nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, wheaties"
-MINIMUM_NAME_MATCH = 0.70
+PICKUP_CHANNEL_NAME = "tfc-pickup-na"
+PLAYER_NAMES = "nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, dogdysamich"
 MESSAGE_SCAN_LIMIT = 500
 MESSAGE_SCAN_WINDOW_HOURS = 6
+
+
+def normalize_name(value: str) -> str:
+    """Normalize whitespace and case while preserving exact name matching."""
+    return " ".join(value.split()).casefold()
+
 
 def parse_player_names(value: str = PLAYER_NAMES) -> list[str]:
     return [name.strip() for name in value.split(",") if name.strip()]
@@ -35,30 +40,19 @@ def match_recent_members(
     """Match requested player names to unique recent Discord authors."""
     result: dict[str, dict[str, object] | None] = {}
     for player_name in player_names:
-        scored_members = [
-            (
-                max(
-                    match_quality(player_name, str(member["display_name"])),
-                    match_quality(player_name, str(member["username"])),
-                ),
-                member,
-            )
-            for member in seen_members
-        ]
-        if not scored_members:
-            result[player_name] = None
-            continue
-
-        best_score = max(score for score, _member in scored_members)
-        best_members = [
+        normalized_player_name = normalize_name(player_name)
+        matched_members = [
             member
-            for score, member in scored_members
-            if abs(score - best_score) < 1e-9
+            for member in seen_members
+            if normalized_player_name in {
+                normalize_name(str(member["display_name"])),
+                normalize_name(str(member["username"])),
+            }
         ]
-        if best_score < MINIMUM_NAME_MATCH or len(best_members) != 1:
+        if len(matched_members) != 1:
             result[player_name] = None
         else:
-            result[player_name] = best_members[0]
+            result[player_name] = matched_members[0]
     return result
 
 
@@ -143,10 +137,10 @@ def load_player_details(
 def print_player_details(rows: list[dict[str, str]]) -> None:
     columns = (
         ("Player", "requested_name"),
-        ("Discord display name", "discord_display_name"),
         ("Discord ID", "discord_id"),
         ("Player ID", "player_id"),
         ("ELO", "elo"),
+        ("Most recent parsedlog", "latest_match"),
     )
     widths = {
         key: max(len(header), *(len(row[key]) for row in rows))
@@ -157,20 +151,72 @@ def print_player_details(rows: list[dict[str, str]]) -> None:
     print("  ".join("-" * widths[key] for _header, key in columns))
     for row in rows:
         print("  ".join(row[key].ljust(widths[key]) for _header, key in columns))
-        print(f"  Most recent parsedlog: {row['latest_match']}")
 
 
-async def collect_recent_members() -> list[dict[str, object]]:
+def print_balanced_teams(rows: list[dict[str, str]]) -> None:
+    """Build and print a balanced split when all eight players are mapped."""
+    if len(rows) != 8:
+        print(f"\nNot creating teams: expected 8 players, received {len(rows)}.")
+        return
+
+    if any(row["discord_id"] == "unknown" or row["player_id"] == "unknown" for row in rows):
+        print("\nNot creating teams: every player needs a Discord and player ID mapping.")
+        return
+
+    if len({row["discord_id"] for row in rows}) != 8:
+        print("\nNot creating teams: the player list did not resolve to 8 unique Discord IDs.")
+        return
+    if len({row["player_id"] for row in rows}) != 8:
+        print("\nNot creating teams: the Discord IDs did not map to 8 unique player IDs.")
+        return
+
+    players: list[dict[str, object]] = []
+    for row in rows:
+        elo_defaulted = row["elo"] == "unknown"
+        players.append({
+            "discord_display_name": row["discord_display_name"],
+            "elo": INITIAL_ELO if elo_defaulted else float(row["elo"]),
+            "elo_defaulted": elo_defaulted,
+        })
+
+    team_one, team_two = best_team_split(players)
+    print("\nMost balanced teams by ELO")
+    for label, team in (("TEAM 1", team_one), ("TEAM 2", team_two)):
+        total_elo = sum(float(player["elo"]) for player in team)
+        print(f"\n{label} — total ELO: {total_elo:.0f}")
+        ordered_team = sorted(
+            team,
+            key=lambda item: (
+                -float(item["elo"]),
+                str(item["discord_display_name"]).casefold(),
+            ),
+        )
+        name_width = max(len(str(player["discord_display_name"])) for player in ordered_team)
+        print(f"  {'Player':<{name_width}}  {'ELO':<8}")
+        for player in ordered_team:
+            default_marker = "*" if player["elo_defaulted"] else ""
+            elo_text = f"{float(player['elo']):.0f}{default_marker}"
+            print(
+                f"  {str(player['discord_display_name']):<{name_width}}  "
+                f"{elo_text:<8}"
+            )
+    if any(bool(player["elo_defaulted"]) for player in players):
+        print(f"\n* No stored ELO was available; used the {INITIAL_ELO:.0f} starting rating.")
+
+
+async def collect_recent_members(
+    player_names: list[str],
+) -> dict[str, dict[str, object] | None]:
     intents = discord.Intents.default()
     intents.members = True
     intents.message_content = True
     client = discord.Client(intents=intents)
-    collected: list[dict[str, object]] = []
+    member_by_player: dict[str, dict[str, object] | None] = {}
     completed = False
 
     @client.event
     async def on_ready() -> None:
-        nonlocal completed
+        nonlocal completed, member_by_player
         if completed:
             return
         completed = True
@@ -186,75 +232,129 @@ async def collect_recent_members() -> list[dict[str, object]]:
                     f"The bot is not connected to guild {INHOUSE_SERVER_ID}. "
                     "Check that this bot is invited to inhouse and that the ID is correct."
                 )
-            channel = discord.utils.get(guild.text_channels, name=PICKUP_CHANNEL_NAME)
-            if channel is None:
-                available = ", ".join(channel.name for channel in guild.text_channels)
-                raise RuntimeError(
-                    f"Could not find #{PICKUP_CHANNEL_NAME} in inhouse. "
-                    f"Text channels visible to the bot: {available or '(none)'}"
-                )
-            if guild.me is None:
-                raise RuntimeError("Could not identify this bot as a member of inhouse.")
-            permissions = channel.permissions_for(guild.me)
-            print(
-                f"[debug] Found #{channel.name} (channel ID {channel.id}); "
-                f"view_channel={permissions.view_channel}, "
-                f"read_message_history={permissions.read_message_history}, "
-                f"message_content_intent={intents.message_content}",
-                flush=True,
-            )
-            if not permissions.view_channel or not permissions.read_message_history:
-                raise RuntimeError(
-                    f"The bot needs View Channel and Read Message History in #{channel.name}."
-                )
-
-            cutoff = datetime.now(timezone.utc) - timedelta(
-                hours=MESSAGE_SCAN_WINDOW_HOURS
-            )
             latest_by_id: dict[int, dict[str, object]] = {}
-            print(
-                f"\nMessages checked in #{PICKUP_CHANNEL_NAME} "
-                f"(up to the latest {MESSAGE_SCAN_LIMIT} from the last "
-                f"{MESSAGE_SCAN_WINDOW_HOURS} hours):",
-                flush=True,
-            )
-            message_count = 0
-            async for message in channel.history(
-                limit=MESSAGE_SCAN_LIMIT,
-                after=cutoff,
-            ):
-                message_count += 1
-                author = message.author
-                display_name = getattr(author, "display_name", author.name)
+            try:
+                channel = discord.utils.get(guild.text_channels, name=PICKUP_CHANNEL_NAME)
+                if channel is None:
+                    available = ", ".join(channel.name for channel in guild.text_channels)
+                    raise RuntimeError(
+                        f"Could not find #{PICKUP_CHANNEL_NAME} in inhouse. "
+                        f"Text channels visible to the bot: {available or '(none)'}"
+                    )
+                if guild.me is None:
+                    raise RuntimeError("Could not identify this bot as a member of inhouse.")
+                permissions = channel.permissions_for(guild.me)
                 print(
-                    f"[{message.created_at.isoformat()}] {display_name} "
-                    f"(@{author.name}, ID {author.id})",
+                    f"[debug] Found #{channel.name} (channel ID {channel.id}); "
+                    f"view_channel={permissions.view_channel}, "
+                    f"read_message_history={permissions.read_message_history}, "
+                    f"message_content_intent={intents.message_content}",
                     flush=True,
                 )
-                print(f"  {message.content or '[no text content]'}", flush=True)
-                for attachment in message.attachments:
+                if not permissions.view_channel or not permissions.read_message_history:
+                    raise RuntimeError(
+                        f"The bot needs View Channel and Read Message History in #{channel.name}."
+                    )
+
+                cutoff = datetime.now(timezone.utc) - timedelta(
+                    hours=MESSAGE_SCAN_WINDOW_HOURS
+                )
+                print(
+                    f"\nMessages checked in #{PICKUP_CHANNEL_NAME} "
+                    f"(up to the latest {MESSAGE_SCAN_LIMIT} from the last "
+                    f"{MESSAGE_SCAN_WINDOW_HOURS} hours):",
+                    flush=True,
+                )
+                message_count = 0
+                async for message in channel.history(
+                    limit=MESSAGE_SCAN_LIMIT,
+                    after=cutoff,
+                ):
+                    message_count += 1
+                    author = message.author
+                    display_name = getattr(author, "display_name", author.name)
                     print(
-                        f"  [attachment] {attachment.filename}: {attachment.url}",
+                        f"[{message.created_at.isoformat()}] {display_name} "
+                        f"(@{author.name}, ID {author.id})",
                         flush=True,
                     )
-                if author.bot:
-                    print("  [bot account; excluded from player matching]", flush=True)
-                    continue
+                    print(f"  {message.content or '[no text content]'}", flush=True)
+                    for attachment in message.attachments:
+                        print(
+                            f"  [attachment] {attachment.filename}: {attachment.url}",
+                            flush=True,
+                        )
+                    if author.bot:
+                        print("  [bot account; excluded from player matching]", flush=True)
+                        continue
 
-                prior = latest_by_id.get(author.id)
-                if prior is None or message.created_at > prior["last_seen"]:
-                    latest_by_id[author.id] = {
-                        "discord_id": author.id,
-                        "display_name": display_name,
-                        "username": author.name,
-                        "last_seen": message.created_at,
-                    }
-            collected.extend(latest_by_id.values())
-            print(
-                f"[debug] Read {message_count} messages; "
-                f"found {len(latest_by_id)} distinct human authors.",
-                flush=True,
-            )
+                    prior = latest_by_id.get(author.id)
+                    if prior is None or message.created_at > prior["last_seen"]:
+                        latest_by_id[author.id] = {
+                            "discord_id": author.id,
+                            "display_name": display_name,
+                            "username": author.name,
+                            "last_seen": message.created_at,
+                        }
+                print(
+                    f"[debug] Read {message_count} messages; "
+                    f"found {len(latest_by_id)} distinct human authors.",
+                    flush=True,
+                )
+            except Exception:
+                print(
+                    "[warning] Recent-channel scan failed; continuing with the "
+                    "full inhouse member list:",
+                    flush=True,
+                )
+                traceback.print_exc()
+
+            member_by_player = match_recent_members(player_names, list(latest_by_id.values()))
+            remaining_names = [
+                name for name in player_names if member_by_player.get(name) is None
+            ]
+            if remaining_names:
+                print(
+                    f"[debug] {len(remaining_names)} player name(s) were not "
+                    "matched from recent messages; checking all inhouse members.",
+                    flush=True,
+                )
+                recent_match_ids = {
+                    int(member["discord_id"])
+                    for member in member_by_player.values()
+                    if member is not None
+                }
+                all_members: list[dict[str, object]] = []
+                member_count = 0
+                async for member in guild.fetch_members(limit=None):
+                    member_count += 1
+                    if member.bot or member.id in recent_match_ids:
+                        continue
+                    all_members.append({
+                        "discord_id": member.id,
+                        "display_name": member.display_name,
+                        "username": member.name,
+                    })
+                print(
+                    f"[debug] Checked {member_count} inhouse members; "
+                    f"considering {len(all_members)} unmatched human accounts.",
+                    flush=True,
+                )
+                fallback_matches = match_recent_members(remaining_names, all_members)
+                member_by_player.update(fallback_matches)
+                for player_name in remaining_names:
+                    member = fallback_matches.get(player_name)
+                    if member is None:
+                        print(
+                            f"[debug] No Discord member name match for {player_name!r}.",
+                            flush=True,
+                        )
+                    else:
+                        print(
+                            f"[debug] Matched {player_name!r} to "
+                            f"{member['display_name']} (Discord ID {member['discord_id']}).",
+                            flush=True,
+                        )
         except Exception:
             print("[error] Discord startup/history scan failed:", flush=True)
             traceback.print_exc()
@@ -276,15 +376,15 @@ async def collect_recent_members() -> list[dict[str, object]]:
         print("[error] Discord connection failed:", flush=True)
         traceback.print_exc()
         raise
-    return collected
+    return member_by_player
 
 
 async def run() -> None:
     player_names = parse_player_names()
-    seen_members = await collect_recent_members()
-    member_by_player = match_recent_members(player_names, seen_members)
+    member_by_player = await collect_recent_members(player_names)
     rows = load_player_details(player_names, member_by_player)
     print_player_details(rows)
+    print_balanced_teams(rows)
 
 
 def main() -> int:
