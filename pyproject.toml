@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tfc-player-rankings"
+version = "0.1.0"
+description = "Discord bot and Hampalyzer player ranking utilities"
+requires-python = ">=3.10"
+dependencies = [
+    "discord.py>=2.3,<3.0",
+    "python-dotenv>=1.0,<2.0",
+]
+
+[project.optional-dependencies]
+trueskill = ["trueskill>=0.4.5,<1.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -7,15 +7,13 @@ A minimal Python bot that replies `World!` when someone sends `!hello`.
 1. Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. In the bot settings, enable **Message Content Intent** and **Server Members Intent**. These privileged intents let the bot read message text and list server members at startup.
 3. Invite the bot to your server with permission to view channels and send messages.
-4. Install Python 3.10 or newer. Create and activate a virtual environment, then install the required package (`discord.py`, listed in `requirements.txt`):
+4. Install Python 3.10 or newer. Create and activate a virtual environment, then install the project and its required packages. The editable install makes `tfc_player_rankings` importable from the bot and the standalone utilities while picking up source changes immediately:
 
    ```powershell
    py -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install -r requirements.txt
    ```
-
-   To install the package directly instead, run `python -m pip install "discord.py>=2.3,<3.0"` in the activated environment.
 
 5. Set the bot token in your current PowerShell session and start the bot:
 
@@ -26,38 +24,27 @@ A minimal Python bot that replies `World!` when someone sends `!hello`.
 
 The bot loads `DISCORD_TOKEN` from the environment or the local `.env` file. The token is a secret credential for your bot. Keep it private and never commit it to Git.
 
-The bot replies to `!hello` only in the `hampalyzer-dev` channel. At startup, it prints each member's Discord username and ID from the inhouse server (`394930149306662914`) to the console. It does not send the member list to Discord.
+The bot replies to `!hello` only in the `hampalyzer-dev` and `cheesebot-dev` channels. At startup, it prints each member's Discord username and ID from the inhouse server (`394930149306662914`) to the console, then runs the Elo player ranking report using the repository's `hampalyzer.sqlite3` database. These startup reports are printed to the console and are not sent to Discord.
 
 ### VS Code
 
-For a quick run, open a VS Code PowerShell terminal, set the variable, then start the bot in that same terminal:
+Select the repository's `.venv` interpreter in VS Code. The checked-in `.vscode/launch.json` provides configurations for the bot, the sample player ID lookup, and the player ranking report. Choose one from **Run and Debug** and press F5.
+
+Standalone package tools can also be run from a VS Code terminal opened at the repository root:
 
 ```powershell
-$env:DISCORD_TOKEN = "paste-your-bot-token-here"
-python bot.py
+python -m tfc_player_rankings.discord_to_player_id_assigner
+python -m tfc_player_rankings.player_ranker
 ```
 
-For direct runs, create a `.env` file in the repository root with this line. The bot loads it automatically:
+The player ID lookup prints the best Hampalyzer matches with their stored ELO and example match links. Enter a suggestion number to insert or update that Discord ID's mapping in the `DISCORD_USERS` table, or enter `s` to leave the database unchanged.
+
+For the bot, create a `.env` file in the repository root with this line. The bot loads it automatically:
 
 ```dotenv
 DISCORD_TOKEN=paste-your-bot-token-here
 ```
 
-Then add `.vscode/launch.json` with this configuration so the Python debugger loads the file:
-
-```json
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Python: Discord bot",
-      "type": "debugpy",
-      "request": "launch",
-      "program": "${workspaceFolder}/bot.py",
-      "envFile": "${workspaceFolder}/.env"
-    }
-  ]
-}
-```
-
 The existing `.gitignore` excludes `.env`, so the token stays local. Do not paste a real token into `launch.json` or commit the `.env` file.
+
+Package tools use the shared path in `src/tfc_player_rankings/paths.py`, so their default database remains the repository's `hampalyzer.sqlite3` regardless of VS Code's current working directory. You can still override it with `--db` where supported.
