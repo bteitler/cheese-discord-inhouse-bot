@@ -12,8 +12,15 @@ import discord
 import createTeamsTest as teams_test
 from dotenv import load_dotenv
 from tfc_player_rankings.paths import DEFAULT_DATABASE
-from tfc_player_rankings.player_ranker import main as run_player_ranker
-from tfc_player_rankings.refresh import refresh_latest_rankings
+from tfc_player_rankings.player_ranker import (
+    format_recent_inhouse_game,
+    main as run_player_ranker,
+)
+from tfc_player_rankings.refresh import (
+    refresh_latest_rankings,
+    review_recent_inhouse_game,
+    scrape_latest_games,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
@@ -203,6 +210,14 @@ def parse_balance_team_names(arguments: str) -> list[str]:
     return names
 
 
+def ordinal(value: int) -> str:
+    if 10 <= value % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    return f"{value}{suffix}"
+
+
 def create_balanced_teams_messages(
     rows: list[dict[str, str]],
     teams: tuple[list[dict[str, object]], list[dict[str, object]]],
@@ -382,6 +397,70 @@ async def handle_balanceteams(
         print(f"[{requested_command}] Failed: {error}")
         traceback.print_exc()
 
+
+async def handle_review(message: discord.Message, arguments: str) -> None:
+    argument = arguments.strip()
+    if not argument:
+        nth_most_recent = 1
+    elif argument.isdigit() and int(argument) > 0:
+        nth_most_recent = int(argument)
+    else:
+        print(f"[!review] Invalid review position: {argument!r}")
+        await message.channel.send("Usage: `!review` or `!review <positive game number>`")
+        return
+
+    try:
+        if message.guild is None or message.guild.id != INHOUSE_SERVER_ID:
+            raise ValueError("Command was used outside the inhouse server.")
+
+        print(
+            f"[!review] Refreshing Hampalyzer data and calculating the "
+            f"{ordinal(nth_most_recent)} "
+            "most recent game review."
+        )
+        await asyncio.to_thread(scrape_latest_games, DEFAULT_DATABASE)
+        report = await asyncio.to_thread(
+            review_recent_inhouse_game,
+            DEFAULT_DATABASE,
+            nth_most_recent,
+            750,
+        )
+        if report is None:
+            await message.channel.send(
+                f"No {ordinal(nth_most_recent)} "
+                "eligible inhouse game was found in the recent rating window."
+            )
+            print(f"[!review] No report found at position {nth_most_recent}.")
+            return
+
+        await message.channel.send(format_recent_inhouse_game(report))
+        print(
+            f"[!review] Sent the {nth_most_recent} most recent inhouse game "
+            f"review to #{message.channel.name}."
+        )
+    except Exception as error:
+        print(f"[!review] Failed: {error}")
+        traceback.print_exc()
+
+
+def format_commands_help() -> str:
+    return (
+        "**CheeseBot commands**\n"
+        "`!setplayerid <member> <player ID>` - Add or replace a member's "
+        "discord ID to SteamID mapping. Member can be an "
+        "exact display name or username, a Discord mention, or a Discord user ID. "
+        "Player ID can be `p35234`, a bare 3-16 digit number, or a legacy "
+        "Steam ID such as `STEAM_0:1:514446165` (stored as `p514446165`).\n"
+        "`!balanceteams <8 names>` - Creates the most balanced teams and posts "
+        "the two rosters on one line without ELO. Separate names with spaces or "
+        "commas; quote names containing spaces.\n"
+        "`!balanceteamsdetailed <8 names>` - Same team calculation, with player "
+        "IDs, ELO, and recent parsedlog links.\n"
+        "`!review [N]` - Reviews the pre-game ELO and adjustments after the N-th most recent eligible inhouse game.\n"
+        "`!commands` / `!help` - Shows this help."
+    )
+
+
 def create_client() -> discord.Client:
     intents = discord.Intents.default()
     intents.message_content = True
@@ -430,6 +509,18 @@ def create_client() -> discord.Client:
                 arguments,
                 detailed=command.casefold() == "!balanceteamsdetailed",
             )
+            return
+
+        if command.casefold() == "!review":
+            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+                return
+            await handle_review(message, arguments)
+            return
+
+        if command.casefold() in {"!commands", "!help"}:
+            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+                return
+            await message.channel.send(format_commands_help())
             return
 
         if message.content == "!hello":

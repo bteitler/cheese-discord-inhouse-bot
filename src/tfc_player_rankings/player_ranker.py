@@ -54,6 +54,8 @@ def rank_database(
     deduplicate_player_ids: bool = True,
     last_games: int | None = None,
     rating_system: str = "elo",
+    persist_elo: bool = True,
+    inhouse_report_limit: int = 3,
 ) -> tuple[
     list[dict[str, Any]],
     dict[str, int],
@@ -65,6 +67,8 @@ def rank_database(
     """Read eligible games, apply the selected rating updates, and sort players."""
     if last_games is not None and last_games < 1:
         raise ValueError("last_games must be a positive integer")
+    if inhouse_report_limit < 1:
+        raise ValueError("inhouse_report_limit must be a positive integer")
     if rating_system not in {"elo", "trueskill"}:
         raise ValueError("rating_system must be 'elo' or 'trueskill'")
     rating_env = None
@@ -326,7 +330,7 @@ def rank_database(
             for player, new_rating in zip(two, new_team_ratings[1]):
                 ratings[player[0]] = new_rating
 
-        if game.get("server") == "Inhouse" and not any(
+        if collect_versus_report and game.get("server") == "Inhouse" and not any(
             report["parsedlog"] == game["parsedlog"] for report in inhouse_reports
         ):
             inhouse_reports.append({
@@ -494,25 +498,33 @@ def rank_database(
         canonical = canonicalize(identity)
         if canonical in elo_ratings:
             elo_by_player_id[player_id] = float(elo_ratings[canonical])
-    with sqlite3.connect(database_path) as connection:
-        connection.execute(
-            """CREATE TABLE IF NOT EXISTS player_elo (
-                   player_id TEXT PRIMARY KEY,
-                   elo REAL NOT NULL,
-                   updated_at TEXT NOT NULL
-               )"""
-        )
-        updated_at = datetime.now(timezone.utc).isoformat()
-        connection.executemany(
-            """INSERT INTO player_elo (player_id, elo, updated_at)
-               VALUES (?, ?, ?)
-               ON CONFLICT(player_id) DO UPDATE SET
-                   elo = excluded.elo,
-                   updated_at = excluded.updated_at""",
-            [(player_id, elo, updated_at) for player_id, elo in elo_by_player_id.items()],
-        )
+    if persist_elo:
+        with sqlite3.connect(database_path) as connection:
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS player_elo (
+                       player_id TEXT PRIMARY KEY,
+                       elo REAL NOT NULL,
+                       updated_at TEXT NOT NULL
+                   )"""
+            )
+            updated_at = datetime.now(timezone.utc).isoformat()
+            connection.executemany(
+                """INSERT INTO player_elo (player_id, elo, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(player_id) DO UPDATE SET
+                       elo = excluded.elo,
+                       updated_at = excluded.updated_at""",
+                [(player_id, elo, updated_at) for player_id, elo in elo_by_player_id.items()],
+            )
 
-    return ranking, stats, versus_reports, versus_labels, versus_outcomes, inhouse_reports[-3:]
+    return (
+        ranking,
+        stats,
+        versus_reports,
+        versus_labels,
+        versus_outcomes,
+        inhouse_reports[-inhouse_report_limit:],
+    )
 
 
 def print_versus_reports(
@@ -589,6 +601,47 @@ def _print_game_team(report: dict[str, Any], team_number: int, result: str) -> N
     for identity, name, player_id in players:
         shown_id = player_id or "no ID"
         print(f"    {name} [{shown_id}]: {before[identity]:.1f} -> {after[identity]:.1f}")
+
+
+def format_recent_inhouse_game(report: dict[str, Any]) -> str:
+    """Format one inhouse game report as a Discord-friendly text message."""
+    score_one, score_two = report["scores"]
+    if score_one > score_two:
+        results = ("WIN", "LOSS")
+    elif score_one < score_two:
+        results = ("LOSS", "WIN")
+    else:
+        results = ("DRAW", "DRAW")
+
+    lines = [
+        f"**Inhouse game review - [{report['match_date'] or 'date unknown'}]({report['url']}) | Final score: {score_one}-{score_two}**",
+    ]
+    for team_number in (1, 2):
+        players = report[f"team{team_number}_players"]
+        before = report[f"team{team_number}_before"]
+        after = report[f"team{team_number}_after"]
+        probability = report[f"team{team_number}_win_probability"]
+        total_before = report[f"team{team_number}_rating_total_before"]
+        total_after = report[f"team{team_number}_rating_total_after"]
+        lines.append(
+            f"\n**{results[team_number - 1]} - Team {team_number}** | "
+            f"Win probability {probability:.1%} | "
+            f"Team rating {total_before:.0f} -> {total_after:.0f}"
+        )
+        name_width = max(4, *(len(name) for _, name, _ in players))
+        lines.extend([
+            "```text",
+            f"{'PLAYER':<{name_width}}  {'BEFORE':>7}  {'AFTER':>7}  {'DELTA':>7}",
+            f"{'-' * name_width}  {'-' * 7}  {'-' * 7}  {'-' * 7}",
+        ])
+        for identity, name, _player_id in players:
+            delta = after[identity] - before[identity]
+            lines.append(
+                f"{name:<{name_width}}  {before[identity]:7.0f}  "
+                f"{after[identity]:7.0f}  {delta:+7.0f}"
+            )
+        lines.append("```")
+    return "\n".join(lines)
 
 
 def print_recent_inhouse_games(reports: list[dict[str, Any]]) -> None:
@@ -694,6 +747,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="include the stat-page links column in the main rankings table",
     )
+    parser.add_argument(
+        "--no-save-elo",
+        action="store_true",
+        help="calculate ratings without writing them to the player_elo table",
+    )
+    parser.add_argument(
+        "--show-versus-reports",
+        action="store_true",
+        help="print configured head-to-head reports",
+    )
+    parser.add_argument(
+        "--show-recent-inhouse-games",
+        action="store_true",
+        help="print recent inhouse game rating-change reports",
+    )
     args = parser.parse_args(argv)
     database_path = Path(args.db)
     if not database_path.is_file():
@@ -705,6 +773,7 @@ def main(argv: list[str] | None = None) -> int:
             deduplicate_player_ids=args.deduplicate_player_ids == "true",
             last_games=args.last_games,
             rating_system=args.rating_system,
+            persist_elo=not args.no_save_elo,
         )
     except (sqlite3.Error, ValueError) as error:
         parser.error(f"Could not rank database {database_path}: {error}")
@@ -732,8 +801,10 @@ def main(argv: list[str] | None = None) -> int:
             "No players meet the minimum of "
             f"{MIN_GAMES_FOR_DISPLAY} games in eligible 4v4 matches."
         )
-        print_versus_reports(versus_reports, versus_labels, versus_outcomes)
-        print_recent_inhouse_games(inhouse_reports)
+        if args.show_versus_reports:
+            print_versus_reports(versus_reports, versus_labels, versus_outcomes)
+        if args.show_recent_inhouse_games:
+            print_recent_inhouse_games(inhouse_reports)
         return 0
 
     games_header = "Games recent/all-time" if args.last_games is not None else "Games"
@@ -779,8 +850,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.show_stat_pages:
             line += f"  {row[5]}"
         print(line)
-    print_versus_reports(versus_reports, versus_labels, versus_outcomes)
-    print_recent_inhouse_games(inhouse_reports)
+    if args.show_versus_reports:
+        print_versus_reports(versus_reports, versus_labels, versus_outcomes)
+    if args.show_recent_inhouse_games:
+        print_recent_inhouse_games(inhouse_reports)
     return 0
 
 
