@@ -571,7 +571,7 @@ def print_versus_reports(
             score_one, score_two = report["scores"]
             print(
                 f"\n{report['match_date'] or 'Date unknown'} | {report['parsedlog']} | "
-                f"Final score: {score_one}-{score_two} | {report['url']}"
+                f"Final score: {score_one} - {score_two} - {report['url']}\n"
             )
             if score_one > score_two:
                 results = ("WIN", "LOSE")
@@ -607,14 +607,14 @@ def format_recent_inhouse_game(report: dict[str, Any]) -> str:
     """Format one inhouse game report as a Discord-friendly text message."""
     score_one, score_two = report["scores"]
     if score_one > score_two:
-        results = ("WIN", "LOSS")
+        results = (("🟩", "WIN"), ("🟥", "LOSS"))
     elif score_one < score_two:
-        results = ("LOSS", "WIN")
+        results = (("🟥", "LOSS"), ("🟩", "WIN"))
     else:
-        results = ("DRAW", "DRAW")
+        results = (("🟨", "DRAW"), ("🟨", "DRAW"))
 
     lines = [
-        f"**Inhouse game review - [{report['match_date'] or 'date unknown'}]({report['url']}) | Final score: {score_one}-{score_two}**",
+        f"**Inhouse game review - [{report['match_date'] or 'date unknown'}]({report['url']}) - Final score: {score_one}-{score_two}**",
     ]
     for team_number in (1, 2):
         players = report[f"team{team_number}_players"]
@@ -624,7 +624,8 @@ def format_recent_inhouse_game(report: dict[str, Any]) -> str:
         total_before = report[f"team{team_number}_rating_total_before"]
         total_after = report[f"team{team_number}_rating_total_after"]
         lines.append(
-            f"\n**{results[team_number - 1]} - Team {team_number}** | "
+            f"{results[team_number - 1][0]} **{results[team_number - 1][1]} - "
+            f"Team {team_number}** | "
             f"Win probability {probability:.1%} | "
             f"Team rating {total_before:.0f} -> {total_after:.0f}"
         )

@@ -30,7 +30,7 @@ In channels listed by `ADMIN_CHANNEL_NAMES`, `!setplayerid` maps an inhouse Disc
 
 In the same admin channels, `!balanceteams` takes eight names separated by commas or spaces, for example `!balanceteams nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, wheaties`. It sends the two final team rosters on one line without ELO values. Use `!balanceteamsdetailed` for the player mappings, ELO ratings, and parsedlog links. Quote any names that contain spaces. Both commands require unique exact Discord name matches and mapped player IDs. Once all eight are mapped, each command runs the incremental Hampalyzer scraper, recalculates recent-form ratings with `--last-games 750`, then builds the teams using the refreshed ELOs. Errors are logged to the bot console.
 
-Use `!review` to review the most recent eligible inhouse game, or `!review 3` to review the third most recent. It refreshes Hampalyzer data and calculates recent-form ratings with `--last-games 750`, but does not save those calculated ratings to `player_elo`.
+Use `!review` to review the most recent eligible inhouse game, `!review 3` for the third most recent, or pass a full Hampalyzer parsedlog URL to review that exact game. It refreshes Hampalyzer data and calculates recent-form ratings with `--last-games 750`, but does not save those calculated ratings to `player_elo`.
 
 The `player_ranker` command no longer prints configured versus reports or recent inhouse game reviews by default. Pass `--show-versus-reports` or `--show-recent-inhouse-games` to print them explicitly. Use `--no-save-elo` to calculate ratings without updating `player_elo`.
 

@@ -7,6 +7,7 @@ import shlex
 import sqlite3
 import traceback
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import discord
 import createTeamsTest as teams_test
@@ -18,6 +19,7 @@ from tfc_player_rankings.player_ranker import (
 )
 from tfc_player_rankings.refresh import (
     refresh_latest_rankings,
+    review_inhouse_game_by_parsedlog,
     review_recent_inhouse_game,
     scrape_latest_games,
 )
@@ -218,6 +220,27 @@ def ordinal(value: int) -> str:
     return f"{value}{suffix}"
 
 
+def parse_review_argument(argument: str) -> tuple[str, int | str]:
+    """Parse a review position or Hampalyzer parsedlog URL."""
+    if argument.isdigit() and int(argument) > 0:
+        return "position", int(argument)
+
+    url_text = argument
+    markdown_match = re.fullmatch(r"\[[^\]]+\]\((https://[^)]+)\)", url_text)
+    if markdown_match:
+        url_text = markdown_match.group(1)
+    if url_text.startswith("<") and url_text.endswith(">"):
+        url_text = url_text[1:-1]
+
+    parsed_url = urlsplit(url_text)
+    if parsed_url.scheme != "https" or parsed_url.hostname != "app.hampalyzer.com":
+        raise ValueError("Expected a positive game number or a Hampalyzer parsedlog URL.")
+    path_parts = [unquote(part) for part in parsed_url.path.split("/") if part]
+    if len(path_parts) != 2 or path_parts[0] != "parsedlogs" or not path_parts[1]:
+        raise ValueError("The URL must point to /parsedlogs/<parsedlog-id>/.")
+    return "parsedlog", path_parts[1]
+
+
 def create_balanced_teams_messages(
     rows: list[dict[str, str]],
     teams: tuple[list[dict[str, object]], list[dict[str, object]]],
@@ -400,43 +423,62 @@ async def handle_balanceteams(
 
 async def handle_review(message: discord.Message, arguments: str) -> None:
     argument = arguments.strip()
-    if not argument:
-        nth_most_recent = 1
-    elif argument.isdigit() and int(argument) > 0:
-        nth_most_recent = int(argument)
-    else:
-        print(f"[!review] Invalid review position: {argument!r}")
-        await message.channel.send("Usage: `!review` or `!review <positive game number>`")
+    try:
+        review_kind, review_value = parse_review_argument(argument or "1")
+    except ValueError as error:
+        print(f"[!review] Invalid review argument {argument!r}: {error}")
+        await message.channel.send(
+            "Usage: `!review`, `!review <positive game number>`, or "
+            "`!review <Hampalyzer parsedlog URL>`."
+        )
         return
 
     try:
         if message.guild is None or message.guild.id != INHOUSE_SERVER_ID:
             raise ValueError("Command was used outside the inhouse server.")
 
+        position_text = (
+            ordinal(review_value)
+            if review_kind == "position" and isinstance(review_value, int)
+            else f"parsedlog {review_value}"
+        )
         print(
             f"[!review] Refreshing Hampalyzer data and calculating the "
-            f"{ordinal(nth_most_recent)} "
-            "most recent game review."
+            f"review for {position_text}."
         )
         await asyncio.to_thread(scrape_latest_games, DEFAULT_DATABASE)
-        report = await asyncio.to_thread(
-            review_recent_inhouse_game,
-            DEFAULT_DATABASE,
-            nth_most_recent,
-            750,
-        )
-        if report is None:
-            await message.channel.send(
-                f"No {ordinal(nth_most_recent)} "
-                "eligible inhouse game was found in the recent rating window."
+        if review_kind == "position":
+            assert isinstance(review_value, int)
+            report = await asyncio.to_thread(
+                review_recent_inhouse_game,
+                DEFAULT_DATABASE,
+                review_value,
+                750,
             )
-            print(f"[!review] No report found at position {nth_most_recent}.")
+        else:
+            assert isinstance(review_value, str)
+            report = await asyncio.to_thread(
+                review_inhouse_game_by_parsedlog,
+                review_value,
+                DEFAULT_DATABASE,
+                750,
+            )
+        if report is None:
+            if review_kind == "position":
+                await message.channel.send(
+                    f"No {position_text} eligible inhouse game was found in the recent rating window."
+                )
+            else:
+                await message.channel.send(
+                    f"Parsedlog `{review_value}` wasn't found in the recent rating window."
+                )
+            print(f"[!review] No report found for {position_text}.")
             return
 
         await message.channel.send(format_recent_inhouse_game(report))
         print(
-            f"[!review] Sent the {nth_most_recent} most recent inhouse game "
-            f"review to #{message.channel.name}."
+            f"[!review] Sent the report for {position_text} "
+            f"to #{message.channel.name}."
         )
     except Exception as error:
         print(f"[!review] Failed: {error}")
@@ -456,7 +498,8 @@ def format_commands_help() -> str:
         "commas; quote names containing spaces.\n"
         "`!balanceteamsdetailed <8 names>` - Same team calculation, with player "
         "IDs, ELO, and recent parsedlog links.\n"
-        "`!review [N]` - Reviews the pre-game ELO and adjustments after the N-th most recent eligible inhouse game.\n"
+        "`!review [N|parsedlog URL]` - Reviews the latest game, the N-th most "
+        "recent eligible game, or the exact game from a Hampalyzer parsedlog URL.\n"
         "`!commands` / `!help` - Shows this help."
     )
 

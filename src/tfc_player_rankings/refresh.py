@@ -59,3 +59,25 @@ def review_recent_inhouse_game(
     if len(recent_reports) < nth_most_recent:
         return None
     return recent_reports[0]
+
+
+def review_inhouse_game_by_parsedlog(
+    parsedlog_id: str,
+    database_path: str | Path = DEFAULT_DATABASE,
+    last_games: int = 750,
+) -> dict[str, object] | None:
+    """Find a parsedlog in the recent-form reports without saving ELO."""
+    from tfc_player_rankings.player_ranker import rank_database
+
+    if not parsedlog_id:
+        raise ValueError("parsedlog_id must not be empty")
+    result = rank_database(
+        database_path,
+        last_games=last_games,
+        persist_elo=False,
+        inhouse_report_limit=last_games,
+    )
+    for report in result[-1]:
+        if str(report["parsedlog"]).casefold() == parsedlog_id.casefold():
+            return report
+    return None
