@@ -28,6 +28,7 @@ def try_assign_player_id(
     discordDisplayName: str,
     discordUsername: str,
     discordUniqueID: int | str,
+    redoAssignment: bool = False,
     *,
     database_path: str | Path = DEFAULT_DATABASE,
 ) -> list[PlayerSuggestion]:
@@ -35,7 +36,9 @@ def try_assign_player_id(
 
     Both the member's server display name and Discord username are compared
     with each name recorded in Hampalyzer. The user can select a suggestion to
-    insert or update the Discord ID mapping, or enter ``s`` to skip.
+    insert or update the Discord ID mapping, or enter ``s`` to skip. Existing
+    assignments are printed and left unchanged unless ``redoAssignment`` is
+    true.
     """
     discord_names = [
         ("display name", discordDisplayName.strip()),
@@ -44,6 +47,48 @@ def try_assign_player_id(
     discord_names = [(label, name) for label, name in discord_names if name]
 
     with sqlite3.connect(database_path) as connection:
+        try:
+            existing_assignment = connection.execute(
+                "SELECT playerID FROM DISCORD_USERS WHERE discordUniqueID = ?",
+                (str(discordUniqueID),),
+            ).fetchone()
+        except sqlite3.OperationalError as error:
+            if "no such table: discord_users" not in str(error).casefold():
+                raise
+            existing_assignment = None
+
+        if existing_assignment is not None:
+            assigned_player_id = str(existing_assignment[0])
+            assigned_player = connection.execute(
+                """SELECT p.player_name
+                   FROM players AS p
+                   JOIN games AS g ON g.parsedlog = p.parsedlog
+                   WHERE p.player_id IN (?, ?)
+                   ORDER BY CASE WHEN g.match_date IS NULL THEN 1 ELSE 0 END,
+                            g.match_date DESC, g.parsedlog DESC
+                   LIMIT 1""",
+                (assigned_player_id, f"{assigned_player_id}.html"),
+            ).fetchone()
+            assigned_player_name = (
+                str(assigned_player[0]) if assigned_player is not None else "unknown"
+            )
+
+        if existing_assignment is not None and not redoAssignment:
+            print(
+                f"Discord user {discordUniqueID} ({discordDisplayName}) is already "
+                f"assigned to Hampalyzer player {assigned_player_name} "
+                f"[{assigned_player_id}]. "
+                "Pass redoAssignment=True to choose a new assignment."
+            )
+            return []
+        if existing_assignment is not None:
+            print(
+                f"Current assignment for Discord user {discordUniqueID} "
+                f"({discordDisplayName}): Hampalyzer player "
+                f"{assigned_player_name} [{assigned_player_id}]; "
+                "choose a suggestion to replace it."
+            )
+
         rows = connection.execute(
             """SELECT p.player_id, p.player_name, g.parsedlog, g.match_date
                FROM players AS p

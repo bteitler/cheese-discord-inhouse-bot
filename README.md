@@ -6,7 +6,7 @@ A minimal Python bot that replies `World!` when someone sends `!hello`.
 
 1. Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. In the bot settings, enable **Message Content Intent** and **Server Members Intent**. These privileged intents let the bot read message text and list server members at startup.
-3. Invite the bot to your server with permission to view channels and send messages.
+3. Invite the bot to your server with permission to view channels, read message history, and send messages.
 4. Install Python 3.10 or newer. Create and activate a virtual environment, then install the project and its required packages. The editable install makes `tfc_player_rankings` importable from the bot and the standalone utilities while picking up source changes immediately:
 
    ```powershell
@@ -38,6 +38,14 @@ python -m tfc_player_rankings.player_ranker
 ```
 
 The player ID lookup prints the best Hampalyzer matches with their stored ELO and example match links. Enter a suggestion number to insert or update that Discord ID's mapping in the `DISCORD_USERS` table, or enter `s` to leave the database unchanged.
+
+To go through every inhouse server member interactively, run `python assignInhousePlayerIDs.py`. Existing assignments are left alone by default. Add `--redo-assignment` to prompt for a replacement for already assigned users:
+
+```powershell
+python assignInhousePlayerIDs.py --redo-assignment
+```
+
+Run `python createTeamsTest.py` to inspect the hardcoded eight-player group. It dumps up to the latest 50 messages from the last six hours in `#tfc-pickup-na`, then uses their human authors to match recent Discord display names. It prints each matched user's Discord ID, Hampalyzer player ID, stored ELO, and latest parsedlog link. Names without a confident recent Discord match show `unknown`.
 
 For the bot, create a `.env` file in the repository root with this line. The bot loads it automatically:
 

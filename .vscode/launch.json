@@ -25,6 +25,34 @@
       "module": "tfc_player_rankings.player_ranker",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal"
+    },
+    {
+      "name": "Assign inhouse player IDs",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/assignInhousePlayerIDs.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "envFile": "${workspaceFolder}/.env"
+    },
+    {
+      "name": "Reassign inhouse player IDs",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/assignInhousePlayerIDs.py",
+      "args": ["--redo-assignment"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "envFile": "${workspaceFolder}/.env"
+    },
+    {
+      "name": "Create teams lookup test",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/createTeamsTest.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "envFile": "${workspaceFolder}/.env"
     }
   ]
 }
