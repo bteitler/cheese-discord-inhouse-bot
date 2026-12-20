@@ -19,7 +19,7 @@ from tfc_player_rankings.team_builder import best_team_split
 
 INHOUSE_SERVER_ID = 394930149306662914
 PICKUP_CHANNEL_NAME = "tfc-pickup-na"
-PLAYER_NAMES = "nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, dogdysamich"
+PLAYER_NAMES = "nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, masz"
 MESSAGE_SCAN_LIMIT = 500
 MESSAGE_SCAN_WINDOW_HOURS = 6
 
@@ -192,7 +192,7 @@ def print_balanced_teams(rows: list[dict[str, str]]) -> None:
             ),
         )
         name_width = max(len(str(player["discord_display_name"])) for player in ordered_team)
-        print(f"  {'Player':<{name_width}}  {'ELO':<8}")
+        # print(f"  {'Player':<{name_width}}  {'ELO':<8}")
         for player in ordered_team:
             default_marker = "*" if player["elo_defaulted"] else ""
             elo_text = f"{float(player['elo']):.0f}{default_marker}"
