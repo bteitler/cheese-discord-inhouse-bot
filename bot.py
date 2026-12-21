@@ -28,7 +28,7 @@ from tfc_player_rankings.refresh import (
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 INHOUSE_SERVER_ID = 394930149306662914
-ALLOWED_CHANNEL_NAMES = {"hampalyzer-dev", "cheesebot-dev"}
+ALLOWED_CHANNEL_NAMES = {"hampalyzer-dev", "cheesebot-dev", "tfc-pickup-na"}
 ADMIN_CHANNEL_NAMES = {"hampalyzer-dev"}
 PICKUP_CHANNEL_NAME = "tfc-pickup-na"
 PICKUP_BOT_USER_ID = 837191260275736576
@@ -552,7 +552,8 @@ def format_commands_help() -> str:
         "exact display name or username, a Discord mention, or a Discord user ID. "
         "Player ID can be `p35234`, a bare 3-16 digit number, or a legacy "
         "Steam ID such as `STEAM_0:1:514446165` (stored as `p514446165`).\n"
-        "`!balanceteams [8 names]` - Creates the most balanced teams and posts "
+        "`!balanceteams [8 names]` / `!autoteams [8 names]` - Creates the most "
+        "balanced teams and posts "
         "the two rosters on one line without ELO. Separate names with spaces or "
         "commas; quote names containing spaces. With no names, uses the latest "
         "full pickup roster from #tfc-pickup-na (last 24 hours).\n"
@@ -604,13 +605,23 @@ def create_client() -> discord.Client:
             await handle_setplayerid(message, arguments)
             return
 
-        if command.casefold() in {"!balanceteams", "!balanceteamsdetailed"}:
-            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+        normalized_command = command.casefold()
+        if normalized_command in {
+            "!balanceteams",
+            "!autoteams",
+            "!balanceteamsdetailed",
+        }:
+            is_detailed = normalized_command == "!balanceteamsdetailed"
+            if is_detailed and message.channel.name not in ADMIN_CHANNEL_NAMES:
+                return
+            if not is_detailed and message.channel.name not in (
+                ADMIN_CHANNEL_NAMES | {PICKUP_CHANNEL_NAME}
+            ):
                 return
             await handle_balanceteams(
                 message,
                 arguments,
-                detailed=command.casefold() == "!balanceteamsdetailed",
+                detailed=is_detailed,
             )
             return
 
