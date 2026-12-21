@@ -52,6 +52,19 @@ def parse_pickup_names_line(line: str) -> list[str] | None:
     return names
 
 
+def pickup_message_texts(message: discord.Message) -> list[str]:
+    """Return plain and embedded text that may contain a pickup roster."""
+    texts = [message.content] if message.content else []
+    for embed in message.embeds:
+        parts = [embed.title or "", embed.description or ""]
+        for field in embed.fields:
+            parts.extend((field.name, field.value))
+        if embed.footer and embed.footer.text:
+            parts.append(embed.footer.text)
+        texts.append("\n".join(part for part in parts if part))
+    return texts
+
+
 async def find_latest_full_pickup_names(guild: discord.Guild) -> list[str]:
     """Get the newest full pickup roster posted by the configured pickup bot."""
     channel = discord.utils.get(guild.text_channels, name=PICKUP_CHANNEL_NAME)
@@ -59,16 +72,35 @@ async def find_latest_full_pickup_names(guild: discord.Guild) -> list[str]:
         raise ValueError(f"Could not find #{PICKUP_CHANNEL_NAME} in inhouse.")
 
     cutoff = discord.utils.utcnow() - timedelta(hours=PICKUP_HISTORY_HOURS)
-    async for pickup_message in channel.history(limit=None, after=cutoff):
+    async for pickup_message in channel.history(
+        limit=None,
+        after=cutoff,
+        oldest_first=False,
+    ):
         if pickup_message.author.id != PICKUP_BOT_USER_ID:
             continue
-        lines = pickup_message.content.splitlines()
-        for index, line in enumerate(lines[:-1]):
-            if line.strip() != "Players (8/8)":
-                continue
-            names = parse_pickup_names_line(lines[index + 1].strip())
-            if names is not None:
-                return names
+        found_full_roster_marker = False
+        for text in pickup_message_texts(pickup_message):
+            lines = text.splitlines()
+            for index, line in enumerate(lines[:-1]):
+                if line.strip() != "Players (8/8)":
+                    continue
+                found_full_roster_marker = True
+                names_line_index = index + 1
+                while (
+                    names_line_index < len(lines)
+                    and lines[names_line_index].strip() in {"", "```", "~~~"}
+                ):
+                    names_line_index += 1
+                if names_line_index < len(lines):
+                    names = parse_pickup_names_line(lines[names_line_index])
+                    if names is not None:
+                        return names
+        if found_full_roster_marker:
+            raise ValueError(
+                "The newest full pickup message from the configured bot has "
+                "a roster line that does not parse as exactly 8 names."
+            )
 
     raise ValueError(
         f"No complete pickup roster from the configured bot was found in "
