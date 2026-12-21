@@ -279,11 +279,23 @@ async def handle_setplayerid(message: discord.Message, arguments: str) -> None:
 
 
 def parse_balance_team_names(arguments: str) -> list[str]:
-    """Parse eight names separated by commas, whitespace, or both."""
-    try:
-        names = shlex.split(arguments.replace(",", " "))
-    except ValueError as error:
-        raise ValueError(f"Could not parse player names: {error}") from error
+    """Parse eight comma-separated names or quoted whitespace-separated names."""
+    if "," in arguments:
+        names = []
+        for part in arguments.split(","):
+            part = part.strip()
+            try:
+                quoted_name = shlex.split(part)
+            except ValueError as error:
+                raise ValueError(f"Could not parse player names: {error}") from error
+            names.append(quoted_name[0] if len(quoted_name) == 1 else part)
+    else:
+        try:
+            names = shlex.split(arguments)
+        except ValueError as error:
+            raise ValueError(f"Could not parse player names: {error}") from error
+    if any(not name for name in names):
+        raise ValueError("Player names cannot be empty.")
     if len(names) != 8:
         raise ValueError(f"Expected 8 player names, received {len(names)}.")
     return names
@@ -448,7 +460,8 @@ async def handle_balanceteams(
             await message.channel.send(
                 f"I couldn't find a unique exact inhouse Discord name match for: "
                 f"{names_text}. Check the spelling or use the member's exact "
-                "display name or username."
+                "display name or username, or provide their full Discord ID "
+                "number / user mention."
             )
             print(
                 f"[!balanceteams] No unique exact Discord member match for: "
@@ -475,8 +488,28 @@ async def handle_balanceteams(
                 f"{', '.join(unmapped_names)}"
             )
             return
-        if len(set(player_id_by_name.values())) != 8:
-            raise ValueError("The names must map to 8 unique Hampalyzer player IDs.")
+        names_by_player_id: dict[str, list[str]] = {}
+        for name in player_names:
+            player_id = player_id_by_name[name]
+            names_by_player_id.setdefault(player_id, []).append(name)
+        duplicate_player_ids = {
+            player_id: names
+            for player_id, names in names_by_player_id.items()
+            if len(names) > 1
+        }
+        if duplicate_player_ids:
+            duplicate_details = "; ".join(
+                f"{player_id}: {', '.join(names)}"
+                for player_id, names in duplicate_player_ids.items()
+            )
+            explanation = (
+                "The selected Discord users must map to 8 distinct Hampalyzer "
+                f"player IDs. Duplicate mappings found: {duplicate_details}. "
+                "Check the DISCORD_USERS assignments with `!setplayerid`."
+            )
+            print(f"[!balanceteams] {explanation}")
+            await message.channel.send(explanation)
+            return
 
         print(
             f"[!balanceteams] Refreshing Hampalyzer data before ranking "
@@ -584,7 +617,8 @@ def format_commands_help() -> str:
         "exact display name or username, a Discord mention, or a Discord user ID. "
         "Player ID can be `p35234`, a bare 3-16 digit number, or a legacy "
         "Steam ID such as `STEAM_0:1:514446165` (stored as `p514446165`).\n"
-        "`!balanceteams [8 names]` / `!autoteams [8 names]` - Creates the most "
+        "`!balanceteams [8 names or IDs]` / `!autoteams [8 names or IDs]` - "
+        "Creates the most "
         "balanced teams and posts "
         "the two rosters on one line without ELO. Separate names with spaces or "
         "commas; quote names containing spaces. With no names, uses the latest "

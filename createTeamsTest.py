@@ -8,6 +8,8 @@ import sqlite3
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
+import unicodedata
 from urllib.parse import quote
 
 import discord
@@ -26,7 +28,7 @@ MESSAGE_SCAN_WINDOW_HOURS = 6
 
 def normalize_name(value: str) -> str:
     """Normalize whitespace and case while preserving exact name matching."""
-    return " ".join(value.split()).casefold()
+    return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
 
 
 def parse_player_names(value: str = PLAYER_NAMES) -> list[str]:
@@ -40,6 +42,19 @@ def match_recent_members(
     """Match requested player names to unique recent Discord authors."""
     result: dict[str, dict[str, object] | None] = {}
     for player_name in player_names:
+        mention_match = re.fullmatch(r"<@!?(\d+)>", player_name)
+        requested_id = mention_match.group(1) if mention_match else (
+            player_name if player_name.isdigit() else None
+        )
+        if requested_id is not None:
+            matched_members = [
+                member
+                for member in seen_members
+                if str(member["discord_id"]) == requested_id
+            ]
+            result[player_name] = matched_members[0] if len(matched_members) == 1 else None
+            continue
+
         normalized_player_name = normalize_name(player_name)
         matched_members = [
             member
