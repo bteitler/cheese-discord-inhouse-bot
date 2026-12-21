@@ -6,6 +6,7 @@ import re
 import shlex
 import sqlite3
 import traceback
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -29,6 +30,50 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 INHOUSE_SERVER_ID = 394930149306662914
 ALLOWED_CHANNEL_NAMES = {"hampalyzer-dev", "cheesebot-dev"}
 ADMIN_CHANNEL_NAMES = {"hampalyzer-dev"}
+PICKUP_CHANNEL_NAME = "tfc-pickup-na"
+PICKUP_BOT_USER_ID = 837191260275736576
+PICKUP_HISTORY_HOURS = 24
+
+
+def parse_pickup_names_line(line: str) -> list[str] | None:
+    """Parse a pickup bot's single line of eight player names."""
+    # Pickup bot messages may wrap the roster in a code block and place the
+    # closing fence directly after the final name.
+    line = line.strip().strip("`").strip()
+    if "," in line:
+        names = [name.strip() for name in line.split(",")]
+    else:
+        try:
+            names = shlex.split(line)
+        except ValueError:
+            return None
+    if len(names) != 8 or any(not name for name in names):
+        return None
+    return names
+
+
+async def find_latest_full_pickup_names(guild: discord.Guild) -> list[str]:
+    """Get the newest full pickup roster posted by the configured pickup bot."""
+    channel = discord.utils.get(guild.text_channels, name=PICKUP_CHANNEL_NAME)
+    if channel is None:
+        raise ValueError(f"Could not find #{PICKUP_CHANNEL_NAME} in inhouse.")
+
+    cutoff = discord.utils.utcnow() - timedelta(hours=PICKUP_HISTORY_HOURS)
+    async for pickup_message in channel.history(limit=None, after=cutoff):
+        if pickup_message.author.id != PICKUP_BOT_USER_ID:
+            continue
+        lines = pickup_message.content.splitlines()
+        for index, line in enumerate(lines[:-1]):
+            if line.strip() != "Players (8/8)":
+                continue
+            names = parse_pickup_names_line(lines[index + 1].strip())
+            if names is not None:
+                return names
+
+    raise ValueError(
+        f"No complete pickup roster from the configured bot was found in "
+        f"#{PICKUP_CHANNEL_NAME} during the last {PICKUP_HISTORY_HOURS} hours."
+    )
 
 
 def normalize_player_id(value: str) -> str | None:
@@ -337,7 +382,21 @@ async def handle_balanceteams(
     try:
         if message.guild is None or message.guild.id != INHOUSE_SERVER_ID:
             raise ValueError("Command was used outside the inhouse server.")
-        player_names = parse_balance_team_names(arguments)
+        if arguments.strip():
+            player_names = parse_balance_team_names(arguments)
+        else:
+            if message.guild is None:
+                raise ValueError("Command was used outside the inhouse server.")
+            try:
+                player_names = await find_latest_full_pickup_names(message.guild)
+            except ValueError as error:
+                await message.channel.send(str(error))
+                print(f"[!balanceteams] Could not load the latest pickup: {error}")
+                return
+            print(
+                f"[!balanceteams] Using the latest full pickup roster from "
+                f"#{PICKUP_CHANNEL_NAME}: {', '.join(player_names)}"
+            )
         members = [member async for member in message.guild.fetch_members(limit=None)]
         member_records = [
             {
@@ -493,9 +552,10 @@ def format_commands_help() -> str:
         "exact display name or username, a Discord mention, or a Discord user ID. "
         "Player ID can be `p35234`, a bare 3-16 digit number, or a legacy "
         "Steam ID such as `STEAM_0:1:514446165` (stored as `p514446165`).\n"
-        "`!balanceteams <8 names>` - Creates the most balanced teams and posts "
+        "`!balanceteams [8 names]` - Creates the most balanced teams and posts "
         "the two rosters on one line without ELO. Separate names with spaces or "
-        "commas; quote names containing spaces.\n"
+        "commas; quote names containing spaces. With no names, uses the latest "
+        "full pickup roster from #tfc-pickup-na (last 24 hours).\n"
         "`!balanceteamsdetailed <8 names>` - Same team calculation, with player "
         "IDs, ELO, and recent parsedlog links.\n"
         "`!review [N|parsedlog URL]` - Reviews the latest game, the N-th most "
