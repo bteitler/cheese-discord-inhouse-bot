@@ -22,13 +22,37 @@ from tfc_player_rankings.team_builder import best_team_split
 INHOUSE_SERVER_ID = 394930149306662914
 PICKUP_CHANNEL_NAME = "tfc-pickup-na"
 PLAYER_NAMES = "nick, Hampster, Cheese, DougTCK, catchon, r0flz, klumy, masz"
-MESSAGE_SCAN_LIMIT = 500
-MESSAGE_SCAN_WINDOW_HOURS = 6
+MESSAGE_SCAN_WINDOW_HOURS = 24
 
 
 def normalize_name(value: str) -> str:
     """Normalize whitespace and case while preserving exact name matching."""
     return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
+
+
+_VISUAL_LATIN_LOOKALIKES = str.maketrans({
+    # Common Cyrillic and Greek characters that are often used in Latin-looking
+    # Discord names. Keep this as a fallback so ordinary exact matches win first.
+    "а": "a", "в": "b", "с": "c", "е": "e", "һ": "h", "і": "i",
+    "ј": "j", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p",
+    "ѕ": "s", "т": "t", "х": "x", "у": "y", "ԁ": "d", "ԛ": "q",
+    "α": "a", "β": "b", "ε": "e", "ζ": "z", "η": "h", "ι": "i",
+    "κ": "k", "μ": "m", "ν": "n", "ο": "o", "ρ": "p", "τ": "t",
+    "υ": "y", "χ": "x",
+})
+
+
+def normalize_name_for_fallback(value: str) -> str:
+    """Fold invisible marks and common Latin-looking Unicode confusables."""
+    decomposed = unicodedata.normalize("NFKD", value).casefold().translate(
+        _VISUAL_LATIN_LOOKALIKES
+    )
+    visible = "".join(
+        character
+        for character in decomposed
+        if unicodedata.category(character) not in {"Mn", "Me", "Cf"}
+    )
+    return " ".join(visible.split())
 
 
 def parse_player_names(value: str = PLAYER_NAMES) -> list[str]:
@@ -64,10 +88,89 @@ def match_recent_members(
                 normalize_name(str(member["username"])),
             }
         ]
-        if len(matched_members) != 1:
-            result[player_name] = None
-        else:
+        if not matched_members:
+            fallback_name = normalize_name_for_fallback(player_name)
+            matched_members = [
+                member
+                for member in seen_members
+                if fallback_name in {
+                    normalize_name_for_fallback(str(member["display_name"])),
+                    normalize_name_for_fallback(str(member["username"])),
+                }
+            ]
+            if matched_members:
+                candidate_ids = ", ".join(
+                    str(member["discord_id"]) for member in matched_members
+                )
+                print(
+                    f"[debug] Unicode fallback matched {player_name!r} to "
+                    f"Discord ID(s): {candidate_ids}.",
+                    flush=True,
+                )
+        if len(matched_members) > 1:
+            candidates = "; ".join(
+                f"{member['display_name']} (@{member['username']}, "
+                f"Discord ID {member['discord_id']}, "
+                f"last seen {member.get('last_seen', 'not available')})"
+                for member in matched_members
+            )
+            print(
+                f"[debug] Ambiguous exact name match for {player_name!r}; "
+                f"candidates: {candidates}",
+                flush=True,
+            )
+        if len(matched_members) == 1:
             result[player_name] = matched_members[0]
+            continue
+
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        recent_matches: list[tuple[datetime, dict[str, object]]] = []
+        for member in matched_members:
+            last_seen = member.get("last_seen")
+            if not isinstance(last_seen, datetime):
+                continue
+            if last_seen.tzinfo is None:
+                last_seen = last_seen.replace(tzinfo=timezone.utc)
+            if last_seen >= cutoff:
+                recent_matches.append((last_seen, member))
+
+        if recent_matches:
+            most_recent_time = max(last_seen for last_seen, _ in recent_matches)
+            most_recent_matches = [
+                member
+                for last_seen, member in recent_matches
+                if last_seen == most_recent_time
+            ]
+            result[player_name] = (
+                most_recent_matches[0] if len(most_recent_matches) == 1 else None
+            )
+            if result[player_name] is not None:
+                selected = result[player_name]
+                print(
+                    f"[debug] Resolved {player_name!r} to "
+                    f"{selected['display_name']} (@{selected['username']}, "
+                    f"Discord ID {selected['discord_id']}) from the most recent "
+                    f"message at {most_recent_time.isoformat()}.",
+                    flush=True,
+                )
+            else:
+                tied_ids = ", ".join(
+                    str(member["discord_id"]) for member in most_recent_matches
+                )
+                print(
+                    f"[debug] Could not disambiguate {player_name!r}: multiple "
+                    f"candidates share the latest timestamp {most_recent_time.isoformat()} "
+                    f"(Discord IDs: {tied_ids}).",
+                    flush=True,
+                )
+        else:
+            result[player_name] = None
+            if len(matched_members) > 1:
+                print(
+                    f"[debug] Could not disambiguate {player_name!r}: none of the "
+                    "matching candidates has a message timestamp within the last 24 hours.",
+                    flush=True,
+                )
     return result
 
 
@@ -321,13 +424,13 @@ async def collect_recent_members(
                 )
                 print(
                     f"\nMessages checked in #{PICKUP_CHANNEL_NAME} "
-                    f"(up to the latest {MESSAGE_SCAN_LIMIT} from the last "
-                    f"{MESSAGE_SCAN_WINDOW_HOURS} hours):",
+                    f"(all messages from the last {MESSAGE_SCAN_WINDOW_HOURS} "
+                    "hours):",
                     flush=True,
                 )
                 message_count = 0
                 async for message in channel.history(
-                    limit=MESSAGE_SCAN_LIMIT,
+                    limit=None,
                     after=cutoff,
                 ):
                     message_count += 1

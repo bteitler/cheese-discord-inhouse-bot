@@ -6,7 +6,7 @@ import re
 import shlex
 import sqlite3
 import traceback
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -105,6 +105,46 @@ async def find_latest_full_pickup_names(guild: discord.Guild) -> list[str]:
     raise ValueError(
         f"No complete pickup roster from the configured bot was found in "
         f"#{PICKUP_CHANNEL_NAME} during the last {PICKUP_HISTORY_HOURS} hours."
+    )
+
+
+async def add_recent_pickup_activity(
+    guild: discord.Guild,
+    member_records: list[dict[str, object]],
+) -> None:
+    """Attach each member's latest pickup-channel message time from 24 hours."""
+    channel = discord.utils.get(guild.text_channels, name=PICKUP_CHANNEL_NAME)
+    if channel is None:
+        raise ValueError(f"Could not find #{PICKUP_CHANNEL_NAME} in inhouse.")
+
+    members_by_id = {int(member["discord_id"]): member for member in member_records}
+    cutoff = discord.utils.utcnow() - timedelta(hours=24)
+    scanned_messages = 0
+    matched_authors: set[int] = set()
+    async for pickup_message in channel.history(
+        limit=None,
+        after=cutoff,
+        oldest_first=False,
+    ):
+        scanned_messages += 1
+        if pickup_message.author.bot:
+            continue
+        member_record = members_by_id.get(pickup_message.author.id)
+        if member_record is None:
+            continue
+        current_last_seen = member_record.get("last_seen")
+        if (
+            not isinstance(current_last_seen, datetime)
+            or pickup_message.created_at > current_last_seen
+        ):
+            member_record["last_seen"] = pickup_message.created_at
+        matched_authors.add(pickup_message.author.id)
+
+    print(
+        f"[!balanceteams] Scanned {scanned_messages} messages in "
+        f"#{PICKUP_CHANNEL_NAME} over the last 24 hours; found activity from "
+        f"{len(matched_authors)} inhouse members.",
+        flush=True,
     )
 
 
@@ -451,6 +491,14 @@ async def handle_balanceteams(
             for member in members
             if not member.bot
         ]
+        try:
+            await add_recent_pickup_activity(message.guild, member_records)
+        except Exception as activity_error:
+            print(
+                f"[!balanceteams] Could not read recent pickup activity for "
+                f"name disambiguation: {activity_error}",
+                flush=True,
+            )
         member_by_player = teams_test.match_recent_members(player_names, member_records)
         unmatched_names = [
             name for name in player_names if member_by_player.get(name) is None
