@@ -563,11 +563,17 @@ async def handle_balanceteams(
             f"[!balanceteams] Refreshing Hampalyzer data before ranking "
             f"the requested players: {', '.join(player_names)}"
         )
-        await asyncio.to_thread(
-            refresh_latest_rankings,
-            DEFAULT_DATABASE,
-            750,
-        )
+        try:
+            await asyncio.to_thread(
+                refresh_latest_rankings,
+                DEFAULT_DATABASE,
+                750,
+            )
+        except Exception as error:
+            print(
+                f"[!balanceteams] Rankings refresh failed; continuing with "
+                f"cached data: {error}"
+            )
 
         rows = await asyncio.to_thread(
             teams_test.load_player_details,
