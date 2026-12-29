@@ -8,6 +8,7 @@ import sqlite3
 import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from urllib.parse import unquote, urlsplit
 
 import discord
@@ -33,6 +34,8 @@ ADMIN_CHANNEL_NAMES = {"hampalyzer-dev"}
 PICKUP_CHANNEL_NAME = "tfc-pickup-na"
 PICKUP_BOT_USER_ID = 837191260275736576
 PICKUP_HISTORY_HOURS = 24
+AUTOTEAMS_COOLDOWN_SECONDS = 5
+last_autoteams_response_at: float | None = None
 
 
 def parse_pickup_names_line(line: str) -> list[str] | None:
@@ -712,6 +715,8 @@ def create_client() -> discord.Client:
 
     @client.event
     async def on_message(message: discord.Message) -> None:
+        global last_autoteams_response_at
+
         if (
             message.channel.name == PICKUP_CHANNEL_NAME
             and any(
@@ -719,7 +724,20 @@ def create_client() -> discord.Client:
                 for text in pickup_message_texts(message)
             )
         ):
+            now = monotonic()
+            if (
+                last_autoteams_response_at is not None
+                and now - last_autoteams_response_at < AUTOTEAMS_COOLDOWN_SECONDS
+            ):
+                print(
+                    "[!autoteams] Ignoring automatic trigger; another "
+                    "!autoteams response was produced within the last "
+                    f"{AUTOTEAMS_COOLDOWN_SECONDS} seconds."
+                )
+                return
+            last_autoteams_response_at = now
             await handle_balanceteams(message, "")
+            last_autoteams_response_at = monotonic()
             return
 
         if message.author.bot:
@@ -748,11 +766,15 @@ def create_client() -> discord.Client:
                 ADMIN_CHANNEL_NAMES | {PICKUP_CHANNEL_NAME}
             ):
                 return
+            if normalized_command == "!autoteams":
+                last_autoteams_response_at = monotonic()
             await handle_balanceteams(
                 message,
                 arguments,
                 detailed=is_detailed,
             )
+            if normalized_command == "!autoteams":
+                last_autoteams_response_at = monotonic()
             return
 
         if command.casefold() == "!review":
