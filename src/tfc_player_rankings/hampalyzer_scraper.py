@@ -344,25 +344,27 @@ def main(argv: list[str] | None = None) -> int:
                         url = urljoin(SITE_ROOT, f"parsedlogs/{parsedlog}/")
                         print(f"Fetching match details: {url}", file=sys.stderr, flush=True)
                         score1, score2, players = fetch_match_details(parsedlog)
-                        save_game(connection, metadata, score1, score2, players)
-                        saved_parsedlogs.add(parsedlog)
-                        processed += 1
-                        print(url, flush=True)
-                        print(
-                            f"Saved {parsedlog}: Team 1 {score1}, Team 2 {score2}; "
-                            f"{sum(team == 1 for team, _, _ in players)} vs "
-                            f"{sum(team == 2 for team, _, _ in players)} players; "
-                            f"{sum(not player_id for _, _, player_id in players)} missing player IDs.",
-                            file=sys.stderr,
-                            flush=True,
-                        )
                     except Exception as error:
                         failed += 1
                         print(
-                            f"Skipping Inhouse log {parsedlog or '<missing parsedlog>'}: {error}",
+                            f"Warning: skipping Inhouse log {parsedlog or '<missing parsedlog>'}: {error}",
                             file=sys.stderr,
                             flush=True,
                         )
+                        continue
+
+                    save_game(connection, metadata, score1, score2, players)
+                    saved_parsedlogs.add(parsedlog)
+                    processed += 1
+                    print(url, flush=True)
+                    print(
+                        f"Saved {parsedlog}: Team 1 {score1}, Team 2 {score2}; "
+                        f"{sum(team == 1 for team, _, _ in players)} vs "
+                        f"{sum(team == 2 for team, _, _ in players)} players; "
+                        f"{sum(not player_id for _, _, player_id in players)} missing player IDs.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
                 if not args.full_scrape and consecutive_existing_pages >= 3:
                     print(
@@ -378,13 +380,17 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Scrape summary: found {total_seen} Inhouse games; "
         f"saved {processed}, skipped {skipped} already stored; "
-        f"failures {failed}/{attempted} ({failure_percent:.1f}%). Database: {args.db}.",
+        f"parsedlog warnings {failed}/{attempted} ({failure_percent:.1f}%). "
+        f"Database: {args.db}.",
         file=sys.stderr,
     )
     if crawl_error is not None:
         print(f"Scrape stopped before all pages were fetched: {crawl_error}", file=sys.stderr)
         return 1
-    return 1 if failed else 0
+    # Individual parsedlog pages can fail independently (for example, one page
+    # returning HTTP 500). Keep those warnings visible, but let callers proceed
+    # with the successfully scraped games and the existing database contents.
+    return 0
 
 
 if __name__ == "__main__":
