@@ -712,6 +712,16 @@ def create_client() -> discord.Client:
 
     @client.event
     async def on_message(message: discord.Message) -> None:
+        if (
+            message.channel.name == PICKUP_CHANNEL_NAME
+            and any(
+                "Players (8/8)" in text
+                for text in pickup_message_texts(message)
+            )
+        ):
+            await handle_balanceteams(message, "")
+            return
+
         if message.author.bot:
             return
 
