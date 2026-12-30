@@ -33,6 +33,7 @@ ALLOWED_CHANNEL_NAMES = {"hampalyzer-dev", "cheesebot-dev", "tfc-pickup-na"}
 ADMIN_CHANNEL_NAMES = {"hampalyzer-dev"}
 PICKUP_CHANNEL_NAME = "tfc-pickup-na"
 PICKUP_BOT_USER_ID = 837191260275736576
+PICKING_ORDER_DM_USER_ID = 270636499190546432
 PICKUP_HISTORY_HOURS = 24
 AUTOTEAMS_COOLDOWN_SECONDS = 5
 last_autoteams_response_at: float | None = None
@@ -460,6 +461,34 @@ def create_balanced_teams_summary(
     return f"**Team 1:** {team_names[0]} | **Team 2:** {team_names[1]}"
 
 
+def create_picking_order_embed(rows: list[dict[str, str]]) -> discord.Embed:
+    """Format the full pickup as a descending-Elo order for its recipient."""
+    ordered_players = sorted(
+        rows,
+        key=lambda row: (
+            -(
+                teams_test.INITIAL_ELO
+                if row["elo"] == "unknown"
+                else float(row["elo"])
+            ),
+            row["discord_display_name"].casefold(),
+        ),
+    )
+    lines = []
+    for position, player in enumerate(ordered_players, 1):
+        is_default = player["elo"] == "unknown"
+        elo = teams_test.INITIAL_ELO if is_default else float(player["elo"])
+        default_marker = " (default)" if is_default else ""
+        lines.append(
+            f"**{position}.** <@{player['discord_id']}> — **{elo:.0f} ELO**{default_marker}"
+        )
+    return discord.Embed(
+        title="Picking Order",
+        description="\n".join(lines),
+        color=discord.Color.gold(),
+    )
+
+
 async def handle_balanceteams(
     message: discord.Message,
     arguments: str,
@@ -590,6 +619,22 @@ async def handle_balanceteams(
             messages = [create_balanced_teams_summary(team_split)]
         for output_message in messages:
             await message.channel.send(output_message)
+        if any(
+            int(row["discord_id"]) == PICKING_ORDER_DM_USER_ID
+            for row in rows
+        ):
+            recipient = next(
+                (member for member in members if member.id == PICKING_ORDER_DM_USER_ID),
+                None,
+            )
+            if recipient is not None:
+                try:
+                    await recipient.send(embed=create_picking_order_embed(rows))
+                except discord.HTTPException as error:
+                    print(
+                        f"[Picking Order] Could not DM Discord user "
+                        f"{PICKING_ORDER_DM_USER_ID}: {error}"
+                    )
         requested_command = "!balanceteamsdetailed" if detailed else "!balanceteams"
         print(
             f"[{requested_command}] Created balanced teams for {', '.join(player_names)} "
@@ -716,9 +761,12 @@ def create_client() -> discord.Client:
     @client.event
     async def on_message(message: discord.Message) -> None:
         global last_autoteams_response_at
+        channel_name = getattr(message.channel, "name", None)
+        if channel_name is None:
+            return
 
         if (
-            message.channel.name == PICKUP_CHANNEL_NAME
+            channel_name == PICKUP_CHANNEL_NAME
             and any(
                 "Players (8/8)" in text
                 for text in pickup_message_texts(message)
@@ -743,12 +791,12 @@ def create_client() -> discord.Client:
         if message.author.bot:
             return
 
-        if message.channel.name not in ALLOWED_CHANNEL_NAMES:
+        if channel_name not in ALLOWED_CHANNEL_NAMES:
             return
 
         command, _, arguments = message.content.partition(" ")
         if command.casefold() == "!setplayerid":
-            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+            if channel_name not in ADMIN_CHANNEL_NAMES:
                 return
             await handle_setplayerid(message, arguments)
             return
@@ -760,9 +808,9 @@ def create_client() -> discord.Client:
             "!balanceteamsdetailed",
         }:
             is_detailed = normalized_command == "!balanceteamsdetailed"
-            if is_detailed and message.channel.name not in ADMIN_CHANNEL_NAMES:
+            if is_detailed and channel_name not in ADMIN_CHANNEL_NAMES:
                 return
-            if not is_detailed and message.channel.name not in (
+            if not is_detailed and channel_name not in (
                 ADMIN_CHANNEL_NAMES | {PICKUP_CHANNEL_NAME}
             ):
                 return
@@ -778,13 +826,13 @@ def create_client() -> discord.Client:
             return
 
         if command.casefold() == "!review":
-            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+            if channel_name not in ADMIN_CHANNEL_NAMES:
                 return
             await handle_review(message, arguments)
             return
 
         if command.casefold() in {"!commands", "!help"}:
-            if message.channel.name not in ADMIN_CHANNEL_NAMES:
+            if channel_name not in ADMIN_CHANNEL_NAMES:
                 return
             await message.channel.send(format_commands_help())
             return
