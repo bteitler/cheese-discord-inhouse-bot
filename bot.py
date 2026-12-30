@@ -719,7 +719,8 @@ def format_commands_help() -> str:
         "exact display name or username, a Discord mention, or a Discord user ID. "
         "Player ID can be `p35234`, a bare 3-16 digit number, or a legacy "
         "Steam ID such as `STEAM_0:1:514446165` (stored as `p514446165`).\n"
-        "`!balanceteams [8 names or IDs]` / `!autoteams [8 names or IDs]` - "
+        "`!balanceteams [8 names or IDs]` / `!autoteams [8 names or IDs]` "
+        "(`!autoballs` alias) - "
         "Creates the most "
         "balanced teams and posts "
         "the two rosters on one line without ELO. Separate names with spaces or "
@@ -765,15 +766,20 @@ def create_client() -> discord.Client:
         if channel_name is None:
             return
 
+        pickup_texts = pickup_message_texts(message)
+        is_full_pickup_message = any("Players (8/8)" in text for text in pickup_texts)
+        is_winning_map_message = (
+            message.author.id == PICKUP_BOT_USER_ID
+            and any("The winning map is" in text for text in pickup_texts)
+        )
         if (
             channel_name == PICKUP_CHANNEL_NAME
-            and any(
-                "Players (8/8)" in text
-                for text in pickup_message_texts(message)
-            )
+            and (is_full_pickup_message or is_winning_map_message)
         ):
             now = monotonic()
             if (
+                not is_winning_map_message
+                and
                 last_autoteams_response_at is not None
                 and now - last_autoteams_response_at < AUTOTEAMS_COOLDOWN_SECONDS
             ):
@@ -805,6 +811,7 @@ def create_client() -> discord.Client:
         if normalized_command in {
             "!balanceteams",
             "!autoteams",
+            "!autoballs",
             "!balanceteamsdetailed",
         }:
             is_detailed = normalized_command == "!balanceteamsdetailed"
@@ -814,14 +821,14 @@ def create_client() -> discord.Client:
                 ADMIN_CHANNEL_NAMES | {PICKUP_CHANNEL_NAME}
             ):
                 return
-            if normalized_command == "!autoteams":
+            if normalized_command in {"!autoteams", "!autoballs"}:
                 last_autoteams_response_at = monotonic()
             await handle_balanceteams(
                 message,
                 arguments,
                 detailed=is_detailed,
             )
-            if normalized_command == "!autoteams":
+            if normalized_command in {"!autoteams", "!autoballs"}:
                 last_autoteams_response_at = monotonic()
             return
 
